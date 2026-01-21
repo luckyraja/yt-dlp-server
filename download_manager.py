@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Download Manager for tracking yt-dlp download progress."""
+
+import subprocess
+import threading
+import re
+import uuid
+from datetime import datetime
+
+
+class DownloadManager:
+    """Manages downloads and tracks their progress in real-time."""
+
+    def __init__(self):
+        self.downloads = {}  # {id: {url, filename, progress, speed, eta, status, started_at}}
+        self.lock = threading.Lock()
+
+    def start_download(self, url, download_path, ytdlp_path, ytdlp_options, output_template):
+        """Start a new download and return its ID."""
+        download_id = str(uuid.uuid4())[:8]
+
+        with self.lock:
+            self.downloads[download_id] = {
+                'url': url,
+                'filename': None,
+                'progress': 0,
+                'speed': None,
+                'eta': None,
+                'status': 'starting',
+                'started_at': datetime.now().isoformat(),
+                'error': None
+            }
+
+        thread = threading.Thread(
+            target=self._run_download,
+            args=(download_id, url, download_path, ytdlp_path, ytdlp_options, output_template)
+        )
+        thread.daemon = True
+        thread.start()
+
+        return download_id
+
+    def _run_download(self, download_id, url, download_path, ytdlp_path, ytdlp_options, output_template):
+        """Run the download in a background thread."""
+        output_path = f'{download_path}/{output_template}'
+
+        cmd = [
+            ytdlp_path,
+            '--newline',  # Output progress on separate lines for easier parsing
+        ] + ytdlp_options + ['-o', output_path, url]
+
+        try:
+            process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True
+            )
+
+            with self.lock:
+                self.downloads[download_id]['status'] = 'downloading'
+
+            # Read output line by line
+            for line in process.stdout:
+                self._parse_progress(download_id, line)
+
+            process.wait()
+
+            with self.lock:
+                if process.returncode == 0:
+                    self.downloads[download_id]['status'] = 'finished'
+                    self.downloads[download_id]['progress'] = 100
+                else:
+                    self.downloads[download_id]['status'] = 'error'
+                    self.downloads[download_id]['error'] = 'Download failed'
+
+        except Exception as e:
+            with self.lock:
+                self.downloads[download_id]['status'] = 'error'
+                self.downloads[download_id]['error'] = str(e)
+
+    def _parse_progress(self, download_id, line):
+        """Parse yt-dlp output to extract progress information."""
+        # Match: [download]  45.2% of 150.00MiB at 2.50MiB/s ETA 00:35
+        progress_match = re.search(r'(\d+\.?\d*)%', line)
+        speed_match = re.search(r'at\s+([\d.]+\w+/s)', line)
+        eta_match = re.search(r'ETA\s+([\d:]+)', line)
+
+        # Match: [download] Destination: /path/to/filename.mp4
+        filename_match = re.search(r'Destination:\s+(.+)$', line)
+
+        # Match: [download] /path/to/filename.mp4 has already been downloaded
+        already_downloaded_match = re.search(r'has already been downloaded', line)
+
+        with self.lock:
+            if download_id not in self.downloads:
+                return
+
+            if progress_match:
+                self.downloads[download_id]['progress'] = float(progress_match.group(1))
+
+            if speed_match:
+                self.downloads[download_id]['speed'] = speed_match.group(1)
+
+            if eta_match:
+                self.downloads[download_id]['eta'] = eta_match.group(1)
+
+            if filename_match:
+                filename = filename_match.group(1).strip()
+                # Extract just the filename from the full path
+                self.downloads[download_id]['filename'] = filename.split('/')[-1]
+
+            if already_downloaded_match:
+                self.downloads[download_id]['status'] = 'finished'
+                self.downloads[download_id]['progress'] = 100
+
+    def get_status(self, download_id=None):
+        """Get status of a specific download or all downloads."""
+        with self.lock:
+            if download_id:
+                return self.downloads.get(download_id)
+            return dict(self.downloads)  # Return a copy to avoid threading issues

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>YT-DLP Downloads</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f9f9f9;
+            color: #333;
+        }
+
+        h1 {
+            font-size: 28px;
+            margin-bottom: 20px;
+            color: #222;
+        }
+
+        #downloads {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .download {
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .download:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+        }
+
+        .filename {
+            font-weight: 600;
+            font-size: 16px;
+            margin-bottom: 12px;
+            word-break: break-word;
+            color: #222;
+        }
+
+        .progress-bar {
+            background: #e8e8e8;
+            border-radius: 8px;
+            height: 24px;
+            margin: 12px 0;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .progress-fill {
+            background: linear-gradient(90deg, #4CAF50, #45a049);
+            height: 100%;
+            border-radius: 8px;
+            transition: width 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 12px;
+            font-weight: 600;
+            min-width: 40px;
+        }
+
+        .finished .progress-fill {
+            background: linear-gradient(90deg, #2196F3, #1976D2);
+        }
+
+        .error .progress-fill {
+            background: linear-gradient(90deg, #f44336, #d32f2f);
+        }
+
+        .starting .progress-fill {
+            background: linear-gradient(90deg, #FF9800, #F57C00);
+        }
+
+        .status {
+            font-size: 13px;
+            color: #666;
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .status-badge.starting {
+            background: #FFF3E0;
+            color: #E65100;
+        }
+
+        .status-badge.downloading {
+            background: #E8F5E9;
+            color: #2E7D32;
+        }
+
+        .status-badge.finished {
+            background: #E3F2FD;
+            color: #1565C0;
+        }
+
+        .status-badge.error {
+            background: #FFEBEE;
+            color: #C62828;
+        }
+
+        .error-message {
+            color: #f44336;
+            font-size: 13px;
+            margin-top: 8px;
+            padding: 8px;
+            background: #FFEBEE;
+            border-radius: 6px;
+        }
+
+        .no-downloads {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+            font-size: 16px;
+        }
+
+        .download-url {
+            font-size: 12px;
+            color: #999;
+            margin-top: 8px;
+            word-break: break-all;
+        }
+
+        .timestamp {
+            font-size: 12px;
+            color: #999;
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 15px;
+            }
+
+            h1 {
+                font-size: 24px;
+            }
+
+            .download {
+                padding: 15px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <h1>Video Downloads</h1>
+    <div id="downloads">
+        <div class="no-downloads">No active downloads</div>
+    </div>
+
+    <script>
+        function formatTime(isoString) {
+            const date = new Date(isoString);
+            const now = new Date();
+            const diff = Math.floor((now - date) / 1000); // seconds
+
+            if (diff < 60) return 'just now';
+            if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+            if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+            return date.toLocaleDateString();
+        }
+
+        function updateStatus() {
+            fetch('/status')
+                .then(r => r.json())
+                .then(data => {
+                    const container = document.getElementById('downloads');
+
+                    if (Object.keys(data).length === 0) {
+                        container.innerHTML = '<div class="no-downloads">No active downloads</div>';
+                        return;
+                    }
+
+                    container.innerHTML = Object.entries(data)
+                        .sort((a, b) => b[1].started_at.localeCompare(a[1].started_at))
+                        .map(([id, d]) => {
+                            const progress = d.progress || 0;
+                            const progressText = `${progress.toFixed(1)}%`;
+
+                            return `
+                                <div class="download ${d.status}">
+                                    <div class="filename">${escapeHtml(d.filename || 'Processing...')}</div>
+                                    <div class="progress-bar">
+                                        <div class="progress-fill" style="width: ${progress}%">
+                                            ${progress > 5 ? progressText : ''}
+                                        </div>
+                                    </div>
+                                    <div class="status">
+                                        <span class="status-badge ${d.status}">${d.status}</span>
+                                        ${progress > 0 && progress < 100 ? `<span>${progressText}</span>` : ''}
+                                        ${d.speed ? `<span>• ${escapeHtml(d.speed)}</span>` : ''}
+                                        ${d.eta ? `<span>• ETA ${escapeHtml(d.eta)}</span>` : ''}
+                                        <span class="timestamp">• ${formatTime(d.started_at)}</span>
+                                    </div>
+                                    ${d.error ? `<div class="error-message">${escapeHtml(d.error)}</div>` : ''}
+                                    <div class="download-url">${escapeHtml(d.url)}</div>
+                                </div>
+                            `;
+                        }).join('');
+                })
+                .catch(err => {
+                    console.error('Failed to fetch status:', err);
+                });
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // Update immediately and then every second
+        updateStatus();
+        setInterval(updateStatus, 1000);
+    </script>
+</body>
+</html>

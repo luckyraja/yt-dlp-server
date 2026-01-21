@@ -5,13 +5,17 @@ import json
 import subprocess
 import logging
 from logging.handlers import RotatingFileHandler
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, render_template
+from download_manager import DownloadManager
 from config import (
     HOST, PORT, DOWNLOAD_PATH, YT_DLP_PATH,
     YT_DLP_OPTIONS, OUTPUT_TEMPLATE, LOG_FILE
 )
 
 app = Flask(__name__)
+
+# Initialize download manager
+manager = DownloadManager()
 
 # Configure logging
 handler = RotatingFileHandler(LOG_FILE, maxBytes=10000, backupCount=1)
@@ -58,20 +62,6 @@ def validate_and_get_info(url):
         return None, str(e)
 
 
-def start_download(url):
-    """Start background download process."""
-    output_path = f'{DOWNLOAD_PATH}/{OUTPUT_TEMPLATE}'
-
-    cmd = [YT_DLP_PATH] + YT_DLP_OPTIONS + ['-o', output_path, url]
-
-    subprocess.Popen(
-        cmd,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True
-    )
-
-
 @app.route('/download', methods=['GET', 'POST'])
 def download():
     """Handle download requests."""
@@ -103,14 +93,17 @@ def download():
     title = info.get('title', 'Unknown')
     duration = info.get('duration')
 
-    # Start background download
-    start_download(url)
+    # Start background download with progress tracking
+    download_id = manager.start_download(
+        url, DOWNLOAD_PATH, YT_DLP_PATH, YT_DLP_OPTIONS, OUTPUT_TEMPLATE
+    )
 
-    app.logger.info(f'Download started: {title}')
+    app.logger.info(f'Download started: {title} (ID: {download_id})')
 
     response = {
         'status': 'started',
-        'title': title
+        'title': title,
+        'id': download_id
     }
 
     if duration:
@@ -121,6 +114,19 @@ def download():
 
 @app.route('/')
 def index():
+    """Render the download progress UI."""
+    return render_template('index.html')
+
+
+@app.route('/status')
+def status():
+    """Get download status (all downloads or specific download by ID)."""
+    download_id = request.args.get('id')
+    return jsonify(manager.get_status(download_id))
+
+
+@app.route('/health')
+def health():
     """Health check endpoint."""
     return jsonify({
         'status': 'ok',
