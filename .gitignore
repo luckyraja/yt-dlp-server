@@ -1,0 +1,20 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Logs
+logs/
+*.log
+
+# Claude Code
+.claude/
+
+# macOS
+.DS_Store
+
+# Environment
+.env
