@@ -5,15 +5,20 @@ import subprocess
 import threading
 import re
 import uuid
+import time
 from datetime import datetime
 
 
 class DownloadManager:
     """Manages downloads and tracks their progress in real-time."""
 
-    def __init__(self):
+    def __init__(self, on_all_complete_callback=None, auto_scan_enabled=False, auto_scan_delay=5):
         self.downloads = {}  # {id: {url, filename, progress, speed, eta, status, started_at}}
         self.lock = threading.Lock()
+        self.on_all_complete_callback = on_all_complete_callback
+        self.auto_scan_enabled = auto_scan_enabled
+        self.auto_scan_delay = auto_scan_delay
+        self.scan_timer = None
 
     def start_download(self, url, download_path, ytdlp_path, ytdlp_options, output_template):
         """Start a new download and return its ID."""
@@ -79,6 +84,10 @@ class DownloadManager:
                 self.downloads[download_id]['status'] = 'error'
                 self.downloads[download_id]['error'] = str(e)
 
+        finally:
+            # Check if all downloads are complete
+            self._check_all_downloads_complete()
+
     def _parse_progress(self, download_id, line):
         """Parse yt-dlp output to extract progress information."""
         # Match: [download]  45.2% of 150.00MiB at 2.50MiB/s ETA 00:35
@@ -120,3 +129,43 @@ class DownloadManager:
             if download_id:
                 return self.downloads.get(download_id)
             return dict(self.downloads)  # Return a copy to avoid threading issues
+
+    def _check_all_downloads_complete(self):
+        """Check if all downloads are complete and trigger callback if needed."""
+        if not self.auto_scan_enabled or not self.on_all_complete_callback:
+            return
+
+        with self.lock:
+            # Count active downloads (starting or downloading)
+            active_count = sum(
+                1 for d in self.downloads.values()
+                if d['status'] in ('starting', 'downloading')
+            )
+
+            # Count successful downloads
+            finished_count = sum(
+                1 for d in self.downloads.values()
+                if d['status'] == 'finished'
+            )
+
+            # If no active downloads and at least one finished, schedule callback
+            if active_count == 0 and finished_count > 0:
+                # Cancel any existing timer
+                if self.scan_timer:
+                    self.scan_timer.cancel()
+
+                # Schedule new timer
+                self.scan_timer = threading.Timer(
+                    self.auto_scan_delay,
+                    self._trigger_callback
+                )
+                self.scan_timer.daemon = True
+                self.scan_timer.start()
+
+    def _trigger_callback(self):
+        """Execute the callback and clear finished downloads."""
+        if self.on_all_complete_callback:
+            try:
+                self.on_all_complete_callback()
+            except Exception as e:
+                print(f"Error in auto-scan callback: {e}")

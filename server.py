@@ -4,18 +4,21 @@
 import json
 import subprocess
 import logging
+import requests
 from logging.handlers import RotatingFileHandler
 from flask import Flask, request, jsonify, render_template
 from download_manager import DownloadManager
 from config import (
     HOST, PORT, DOWNLOAD_PATH, YT_DLP_PATH,
-    YT_DLP_OPTIONS, OUTPUT_TEMPLATE, LOG_FILE
+    YT_DLP_OPTIONS, OUTPUT_TEMPLATE, LOG_FILE,
+    STASH_GRAPHQL_URL, STASH_API_KEY,
+    STASH_AUTO_SCAN, STASH_AUTO_SCAN_DELAY
 )
 
 app = Flask(__name__)
 
-# Initialize download manager
-manager = DownloadManager()
+# Initialize download manager (callback will be set after app logger is configured)
+manager = None
 
 # Configure logging
 handler = RotatingFileHandler(LOG_FILE, maxBytes=10000, backupCount=1)
@@ -24,6 +27,23 @@ formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
 handler.setFormatter(formatter)
 app.logger.addHandler(handler)
 app.logger.setLevel(logging.INFO)
+
+
+# Callback for auto-scan when all downloads complete
+def on_downloads_complete():
+    """Called when all downloads are finished."""
+    app.logger.info('All downloads complete - triggering auto-scan')
+    success, error = trigger_stash_scan()
+    if not success:
+        app.logger.error(f'Auto-scan failed: {error}')
+
+
+# Initialize download manager with auto-scan callback
+manager = DownloadManager(
+    on_all_complete_callback=on_downloads_complete,
+    auto_scan_enabled=STASH_AUTO_SCAN,
+    auto_scan_delay=STASH_AUTO_SCAN_DELAY
+)
 
 
 
@@ -60,6 +80,44 @@ def validate_and_get_info(url):
         return None, 'Failed to parse video information'
     except Exception as e:
         return None, str(e)
+
+
+def trigger_stash_scan():
+    """Trigger a metadata scan on the Stash server."""
+    try:
+        mutation = """
+        mutation {
+            metadataScan(input: { paths: [] })
+        }
+        """
+
+        response = requests.post(
+            STASH_GRAPHQL_URL,
+            headers={
+                'Content-Type': 'application/json',
+                'ApiKey': STASH_API_KEY
+            },
+            json={'query': mutation},
+            timeout=10
+        )
+
+        response.raise_for_status()
+        result = response.json()
+
+        if result.get('errors'):
+            error_msg = ' | '.join([e.get('message', 'Unknown error') for e in result['errors']])
+            app.logger.error(f'Stash scan failed: {error_msg}')
+            return False, error_msg
+
+        app.logger.info('Stash metadata scan triggered successfully')
+        return True, None
+
+    except requests.RequestException as e:
+        app.logger.error(f'Stash scan network error: {str(e)}')
+        return False, f'Network error: {str(e)}'
+    except Exception as e:
+        app.logger.error(f'Stash scan unexpected error: {str(e)}')
+        return False, str(e)
 
 
 @app.route('/download', methods=['GET', 'POST'])
@@ -123,6 +181,18 @@ def status():
     """Get download status (all downloads or specific download by ID)."""
     download_id = request.args.get('id')
     return jsonify(manager.get_status(download_id))
+
+
+@app.route('/stash-reload', methods=['POST'])
+def stash_reload():
+    """Trigger Stash metadata scan."""
+    app.logger.info('Manual Stash scan requested')
+    success, error = trigger_stash_scan()
+
+    if success:
+        return jsonify({'status': 'success', 'message': 'Stash scan started'})
+    else:
+        return jsonify({'status': 'error', 'message': error}), 500
 
 
 @app.route('/health')
