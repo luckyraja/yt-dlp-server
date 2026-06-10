@@ -1,5 +1,10 @@
 # YT-DLP Remote Downloader
 
+> **⚠️ RETIRED (2026-06-10).** This server was absorbed into
+> [StashTock](../StashTock) — see `POST /api/ingest` and the admin pane's
+> Downloads view there. It had been dead since ~June 5: OrbStack now owns
+> port 8888 and the LaunchAgent was never reinstalled. Kept for reference only.
+
 One-tap video downloads from iOS Safari to your Mac.
 
 ## Quick Start
